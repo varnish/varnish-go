@@ -7,6 +7,15 @@ Module: `github.com/varnish/varnish-go` (Go 1.25.1)
 
 ---
 
+## Varnish knowledge
+
+For Varnish behaviour, VCL, counters or VSL, use the `varnish` agent skill
+(Varnish Cache) or `varnish-enterprise` (Varnish Enterprise) if installed
+(`npx skills add varnish/skill-varnish`). For this SDK's API, this guide and
+the code win.
+
+---
+
 ## Prerequisites
 
 All packages use CGo and link against **libvarnishapi** via `pkg-config`.
