@@ -217,7 +217,7 @@ func TestConnectRawWithoutSecretWhenRequired(t *testing.T) {
 func TestConnectWorkdirWithoutSecret(t *testing.T) {
 	ctx := testContext(t)
 	fake := startFakeVarnishd(t, false)
-	workdir := writeWorkdir(t, map[string]string{"-T": fake.addrPort.Addr().String() + " " + fmt.Sprint(fake.addrPort.Port()) + "\n"})
+	workdir := writeWorkdir(t, map[string]string{"-T": cliAddressLine(fake.addrPort)})
 	conn, err := Connect(ctx, workdir)
 	if err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestConnectWorkdirWithSecret(t *testing.T) {
 	ctx := testContext(t)
 	fake := startFakeVarnishd(t, true)
 	workdir := writeWorkdir(t, map[string]string{
-		"-T": "::1 1\n" + fake.addrPort.Addr().String() + " " + fmt.Sprint(fake.addrPort.Port()) + "\n",
+		"-T": "::1 1\n" + cliAddressLine(fake.addrPort),
 		"-S": writeSecretFile(t),
 	})
 	conn, err := Connect(ctx, workdir)
@@ -317,7 +317,7 @@ func TestBuilderSecretOverridesWorkdir(t *testing.T) {
 	ctx := testContext(t)
 	fake := startFakeVarnishd(t, true)
 	workdir := writeWorkdir(t, map[string]string{
-		"-T": fake.addrPort.Addr().String() + " " + fmt.Sprint(fake.addrPort.Port()) + "\n",
+		"-T": cliAddressLine(fake.addrPort),
 		"-S": "/nonexistent/secret",
 	})
 	conn, err := New().SetName(workdir).SetSecret([]byte(fakeSecret)).Connect(ctx)

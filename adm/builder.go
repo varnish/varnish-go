@@ -2,6 +2,7 @@ package adm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -29,6 +30,10 @@ func New() *ConnBuilder {
 // SetName sets the instance, as varnishd's -n argument: a working directory, or a name relative
 // to /var/lib/varnish. Connect reads the CLI addresses and the path of the secret file from it,
 // unless SetAddresses gives the addresses.
+//
+// Without a name, Connect finds the default instance as varnishadm does: $VARNISH_DEFAULT_N when
+// it is set and not empty, else /var/lib/varnish/varnishd (Varnish Cache), then
+// /var/lib/varnish/<host name> (Varnish Enterprise 6.0).
 func (b *ConnBuilder) SetName(name string) *ConnBuilder {
 	b.name = name
 	return b
@@ -60,37 +65,13 @@ func (b *ConnBuilder) SetSecretFile(path string) *ConnBuilder {
 // asks for it. The secret is read only then, so none is needed for an instance started with
 // -S none; without one, a varnishd that asks for it gives [ErrNoSecret].
 func (b *ConnBuilder) Connect(ctx context.Context) (*Conn, error) {
-	addresses := b.addresses
-	discoveredFile := ""
-	if len(addresses) == 0 {
-		addrPorts, secretPath, err := findEndpointData(b.name)
-		if err != nil {
-			return nil, err
-		}
-		if len(addrPorts) == 0 {
-			return nil, fmt.Errorf("no available endpoint for %s", b.name)
-		}
-		for _, addrPort := range addrPorts {
-			addresses = append(addresses, addrPort.String())
-		}
-		discoveredFile = secretPath
+	if len(b.addresses) > 0 {
+		return b.connectAddresses(ctx, b.addresses, "")
 	}
-	secret := b.secretSource(discoveredFile)
-
-	var lastErr error
-	for _, address := range addresses {
-		connInner, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
-		if err != nil {
-			lastErr = err
-			continue
-		}
-		conn, err := start(ctx, connInner, secret)
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
+	if b.name == "" {
+		return b.connectNames(ctx, defaultNames())
 	}
-	return nil, lastErr
+	return b.connectNames(ctx, []string{b.name})
 }
 
 // Accept waits for varnishd to connect to listener, as with its -M argument, and authenticates
@@ -145,6 +126,74 @@ func (b *ConnBuilder) Accept(ctx context.Context, listener net.Listener) (*Conn,
 		return nil, err
 	}
 	return start(ctx, connInner, b.secretSource(""))
+}
+
+// defaultNames returns the instances to try when no name is given, as varnishadm finds them:
+// $VARNISH_DEFAULT_N when it is set and not empty, else "varnishd" (Varnish Cache), then the
+// host name (Varnish Enterprise 6.0, which ignores VARNISH_DEFAULT_N).
+func defaultNames() []string {
+	if name := os.Getenv("VARNISH_DEFAULT_N"); name != "" {
+		return []string{name}
+	}
+	names := []string{"varnishd"}
+	if hostname, err := os.Hostname(); err == nil && hostname != "" && hostname != "varnishd" {
+		names = append(names, hostname)
+	}
+	return names
+}
+
+// connectNames connects to the first of the instances that answers, and returns the errors of
+// all of them when none does.
+func (b *ConnBuilder) connectNames(ctx context.Context, names []string) (*Conn, error) {
+	var errs []error
+	for _, name := range names {
+		conn, err := b.connectInstance(ctx, name)
+		if err == nil {
+			return conn, nil
+		}
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return nil, errs[0]
+	}
+	return nil, errors.Join(errs...)
+}
+
+// connectInstance reads the CLI addresses and the path of the secret file from the working
+// directory of the instance, and connects to it.
+func (b *ConnBuilder) connectInstance(ctx context.Context, name string) (*Conn, error) {
+	addrPorts, secretPath, err := findEndpointData(name)
+	if err != nil {
+		return nil, err
+	}
+	if len(addrPorts) == 0 {
+		return nil, fmt.Errorf("no available endpoint for %s", name)
+	}
+	addresses := make([]string, 0, len(addrPorts))
+	for _, addrPort := range addrPorts {
+		addresses = append(addresses, addrPort.String())
+	}
+	return b.connectAddresses(ctx, addresses, secretPath)
+}
+
+// connectAddresses connects to the first of the addresses that answers, and returns the last
+// error when none does.
+func (b *ConnBuilder) connectAddresses(ctx context.Context, addresses []string, discoveredFile string) (*Conn, error) {
+	secret := b.secretSource(discoveredFile)
+	var lastErr error
+	for _, address := range addresses {
+		connInner, err := (&net.Dialer{}).DialContext(ctx, "tcp", address)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		conn, err := start(ctx, connInner, secret)
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // secretSource returns what gives the secret when varnishd asks for it: the content given to

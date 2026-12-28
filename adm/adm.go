@@ -72,10 +72,7 @@ func (c *Conn) withContext(ctx context.Context, fn func() error) error {
 }
 
 func findEndpointData(name string) (addrPorts []netip.AddrPort, secretPath string, err error) {
-	if name == "" {
-		name = "varnishd"
-	}
-	if name[0] != '/' {
+	if !filepath.IsAbs(name) {
 		name = filepath.Join(workdirBase, name)
 	}
 
@@ -188,6 +185,7 @@ func (c *Conn) authenticate(ctx context.Context, secret func() ([]byte, error)) 
 }
 
 // Connect opens a [Conn] using the name of the target Varnish (varnishd's "-n" argument).
+// An empty name finds the default instance as varnishadm does; see [ConnBuilder.SetName].
 // It is New().SetName(name).Connect(ctx); see [ConnBuilder] for the other settings.
 func Connect(ctx context.Context, name string) (*Conn, error) {
 	return New().SetName(name).Connect(ctx)

@@ -8,7 +8,7 @@ import (
 
 // Check the running state of the child
 func Example() {
-	// use the default instance (/usr/bin/varnish/varnishd)
+	// use the default instance, as varnishadm without -n does
 	conn, err := adm.Connect(context.Background(), "")
 	if err != nil {
 		panic(err)
