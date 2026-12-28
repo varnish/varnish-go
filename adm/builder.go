@@ -41,14 +41,15 @@ func (b *ConnBuilder) SetName(name string) *ConnBuilder {
 
 // SetAddresses sets the CLI addresses ("host:port"), as varnishd's -T argument. Connect tries
 // them in order and does not read the working directory, so the secret then comes from
-// SetSecret or SetSecretFile only.
+// SetSecret or SetSecretFile only. Called with no address, it clears them.
 func (b *ConnBuilder) SetAddresses(addresses ...string) *ConnBuilder {
 	b.addresses = addresses
 	return b
 }
 
 // SetSecret sets the content of the secret file, so that no file is opened. It takes precedence
-// over SetSecretFile and over the file the working directory names.
+// over SetSecretFile and over the file the working directory names. A nil secret clears it, so a
+// file is read again; an empty, non-nil secret is used as it is.
 func (b *ConnBuilder) SetSecret(secret []byte) *ConnBuilder {
 	b.secret = secret
 	return b
