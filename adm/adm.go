@@ -148,9 +148,8 @@ func findEndpointData(name string) (addrPorts []netip.AddrPort, secretPath strin
 }
 
 // authenticate reads the first message of a new connection and answers its challenge, if any.
-// The secret file is read only when varnishd asks for it. The caller closes the connection on
-// error.
-func (c *Conn) authenticate(ctx context.Context, secretPath string) error {
+// secret is called only when varnishd asks for it. The caller closes the connection on error.
+func (c *Conn) authenticate(ctx context.Context, secret func() ([]byte, error)) error {
 	status, challenge, err := c.ReadMessage(ctx)
 	if err != nil {
 		return err
@@ -166,17 +165,14 @@ func (c *Conn) authenticate(ctx context.Context, secretPath string) error {
 	if len(challenge) < 32 {
 		return fmt.Errorf("adm: authentication challenge too short")
 	}
-	if secretPath == "" {
-		return ErrNoSecret
-	}
-	secret, err := os.ReadFile(secretPath)
+	content, err := secret()
 	if err != nil {
 		return err
 	}
 	hasher := sha256.New()
 	hasher.Write(challenge[:32])
 	hasher.Write([]byte("\n"))
-	hasher.Write(secret)
+	hasher.Write(content)
 	hasher.Write(challenge[:32])
 	hasher.Write([]byte("\n"))
 
@@ -192,97 +188,24 @@ func (c *Conn) authenticate(ctx context.Context, secretPath string) error {
 }
 
 // Connect opens a [Conn] using the name of the target Varnish (varnishd's "-n" argument).
+// It is New().SetName(name).Connect(ctx); see [ConnBuilder] for the other settings.
 func Connect(ctx context.Context, name string) (*Conn, error) {
-	addrPorts, secretPath, err := findEndpointData(name)
-	if err != nil {
-		return nil, err
-	}
-
-	if len(addrPorts) == 0 {
-		return nil, fmt.Errorf("no available endpoint for %s", name)
-	}
-
-	var lastErr error
-	for _, addrPort := range addrPorts {
-		conn, err := ConnectRaw(ctx, addrPort, secretPath)
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
-	}
-	return nil, lastErr
+	return New().SetName(name).Connect(ctx)
 }
 
 // ConnectRaw is the same as [Connect], but you need to provide the endpoint and path to the secret file.
-// Those correspond to the "-T" and "-S" varnishd arguments respectively.
+// Those correspond to the "-T" and "-S" varnishd arguments respectively. An empty secretPath
+// connects to an instance started with -S none.
+// It is New().SetAddresses(addrPort.String()).SetSecretFile(secretPath).Connect(ctx).
 func ConnectRaw(ctx context.Context, addrPort netip.AddrPort, secretPath string) (*Conn, error) {
-	connInner, err := (&net.Dialer{}).DialContext(ctx, "tcp", addrPort.String())
-	if err != nil {
-		return nil, err
-	}
-	conn := &Conn{Conn: connInner}
-	if err = conn.authenticate(ctx, secretPath); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return New().SetAddresses(addrPort.String()).SetSecretFile(secretPath).Connect(ctx)
 }
 
-// Accept is the same as [ConnectRaw] but expects a [net.Listener] that corresponds to the varnishd's "-m" argument.
+// Accept is the same as [ConnectRaw] but expects a [net.Listener] that corresponds to the varnishd's "-M" argument.
 // ctx cancellation unblocks the Accept call when the listener implements SetDeadline (e.g. *net.TCPListener).
+// It is New().SetSecretFile(secretPath).Accept(ctx, sock).
 func Accept(ctx context.Context, sock net.Listener, secretPath string) (*Conn, error) {
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-
-	dl, _ := sock.(interface{ SetDeadline(time.Time) error })
-	var setDeadline bool // true if we ever called dl.SetDeadline; safe to read after wg.Wait()
-	if dl != nil {
-		if deadline, ok := ctx.Deadline(); ok {
-			dl.SetDeadline(deadline)
-			setDeadline = true
-		}
-	}
-
-	done := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		select {
-		case <-ctx.Done():
-			select {
-			case <-done: // Accept already returned; don't clobber deadline
-			default:
-				if dl != nil {
-					dl.SetDeadline(time.Unix(1, 0)) // epoch+1s — always past, unblocks I/O immediately
-					setDeadline = true
-				}
-			}
-		case <-done:
-		}
-	}()
-	defer func() {
-		close(done)
-		wg.Wait()
-		if dl != nil && setDeadline {
-			dl.SetDeadline(time.Time{}) // clear deadline; listener may be reused
-		}
-	}()
-
-	connInner, err := sock.Accept()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
-	}
-	conn := &Conn{Conn: connInner}
-	if err = conn.authenticate(ctx, secretPath); err != nil {
-		conn.Close()
-		return nil, err
-	}
-	return conn, nil
+	return New().SetSecretFile(secretPath).Accept(ctx, sock)
 }
 
 // headerLength is the length of the first line of every message: a three-digit status, a space,

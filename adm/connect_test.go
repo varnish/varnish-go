@@ -262,3 +262,90 @@ func TestAcceptWithoutAuthentication(t *testing.T) {
 	}
 	pingOnce(t, ctx, conn, fake)
 }
+
+// closedAddress returns a loopback address on which nothing listens.
+func closedAddress(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+	return address
+}
+
+// SetSecret gives the content of the secret: no file is opened, even when one is named.
+func TestBuilderSecretOpensNoFile(t *testing.T) {
+	ctx := testContext(t)
+	fake := startFakeVarnishd(t, true)
+	conn, err := New().
+		SetAddresses(fake.addrPort.String()).
+		SetSecretFile("/nonexistent/secret").
+		SetSecret([]byte(fakeSecret)).
+		Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingOnce(t, ctx, conn, fake, "auth "+fakeAnswer+"\n")
+}
+
+func TestBuilderTriesAddressesInOrder(t *testing.T) {
+	ctx := testContext(t)
+	fake := startFakeVarnishd(t, false)
+	conn, err := New().SetAddresses(closedAddress(t), fake.addrPort.String()).Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingOnce(t, ctx, conn, fake)
+}
+
+// With addresses given, the working directory is not read.
+func TestBuilderAddressesSkipWorkdir(t *testing.T) {
+	ctx := testContext(t)
+	fake := startFakeVarnishd(t, false)
+	conn, err := New().SetName("/nonexistent/workdir").SetAddresses(fake.addrPort.String()).Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingOnce(t, ctx, conn, fake)
+}
+
+// The address comes from the working directory, the secret from SetSecret rather than from the
+// file the working directory names.
+func TestBuilderSecretOverridesWorkdir(t *testing.T) {
+	ctx := testContext(t)
+	fake := startFakeVarnishd(t, true)
+	workdir := writeWorkdir(t, map[string]string{
+		"-T": fake.addrPort.Addr().String() + " " + fmt.Sprint(fake.addrPort.Port()) + "\n",
+		"-S": "/nonexistent/secret",
+	})
+	conn, err := New().SetName(workdir).SetSecret([]byte(fakeSecret)).Connect(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingOnce(t, ctx, conn, fake, "auth "+fakeAnswer+"\n")
+}
+
+func TestBuilderAccept(t *testing.T) {
+	ctx := testContext(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	fake := &fakeVarnishd{lines: make(chan string, 64)}
+	go func() {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fake.converse(conn, true)
+	}()
+	conn, err := New().SetSecret([]byte(fakeSecret)).Accept(ctx, listener)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pingOnce(t, ctx, conn, fake, "auth "+fakeAnswer+"\n")
+}
