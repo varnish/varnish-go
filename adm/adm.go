@@ -21,7 +21,7 @@ import (
 // An open connection to varnishd's admin socket.
 type Conn struct {
 	net.Conn
-	versionMutex     sync.Mutex
+	versionMutex  sync.Mutex
 	cachedVersion *BannerVersion
 }
 
@@ -259,17 +259,61 @@ func Accept(ctx context.Context, sock net.Listener, secretPath string) (*Conn, e
 	return conn, nil
 }
 
-// readMessageRaw reads one admin protocol message from the wire without context handling.
-// Callers are responsible for setting deadlines before calling.
-func (c *Conn) readMessageRaw() (status int, message []byte, err error) {
-	sz := 0
-	_, err = fmt.Fscanf(c, "%d %d\n", &status, &sz)
-	if err != nil {
-		return
+// headerLength is the length of the first line of every message: a three-digit status, a space,
+// the length of the body left-aligned in eight characters, and a newline ("%-3d %-8zd\n" in
+// varnishd, CLI_LINE0_LEN in vcli.h).
+const headerLength = 13
+
+// readMessage reads one admin protocol message from reader, without context handling. Callers
+// are responsible for setting deadlines before calling. The returned message is the body
+// followed by its newline.
+//
+// The header is checked against the format varnishd writes, so the body is at most 99,999,999
+// bytes, the maximum of the cli_limit parameter. The body is read as it arrives rather than
+// allocated from the length the peer announces.
+func readMessage(reader io.Reader) (status int, message []byte, err error) {
+	var header [headerLength]byte
+	if _, err = io.ReadFull(reader, header[:]); err != nil {
+		return 0, nil, err
 	}
-	message = make([]byte, sz+1)
-	_, err = io.ReadFull(c, message)
-	return
+	status, length, err := parseHeader(header[:])
+	if err != nil {
+		return 0, nil, err
+	}
+	message, err = io.ReadAll(io.LimitReader(reader, int64(length)+1))
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(message) <= length {
+		return 0, nil, io.ErrUnexpectedEOF
+	}
+	if message[length] != '\n' {
+		return 0, nil, fmt.Errorf("adm: message body of %d bytes not followed by a newline", length)
+	}
+	return status, message, nil
+}
+
+// parseHeader returns the status and the body length announced by a message header, or an
+// error when the header does not have the shape varnishd gives it.
+func parseHeader(header []byte) (status int, length int, err error) {
+	statusField := header[0:3]
+	lengthField := bytes.TrimRight(header[4:12], " ")
+	if header[3] != ' ' || header[12] != '\n' || len(lengthField) == 0 ||
+		!onlyDigits(statusField) || !onlyDigits(lengthField) || statusField[0] == '0' {
+		return 0, 0, fmt.Errorf("adm: malformed message header %q", header)
+	}
+	status, _ = strconv.Atoi(string(statusField))
+	length, _ = strconv.Atoi(string(lengthField))
+	return status, length, nil
+}
+
+func onlyDigits(field []byte) bool {
+	for _, character := range field {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // ReadMessage reads the next message from the admin socket.
@@ -278,7 +322,7 @@ func (c *Conn) readMessageRaw() (status int, message []byte, err error) {
 func (c *Conn) ReadMessage(ctx context.Context) (status int, message []byte, err error) {
 	err = c.withContext(ctx, func() error {
 		var e error
-		status, message, e = c.readMessageRaw()
+		status, message, e = readMessage(c)
 		return e
 	})
 	return
@@ -295,7 +339,7 @@ func (c *Conn) Ask(ctx context.Context, args ...string) (message string, err err
 			return e
 		}
 		var e error
-		status, buf, e = c.readMessageRaw()
+		status, buf, e = readMessage(c)
 		return e
 	})
 	message = string(buf)
@@ -312,7 +356,7 @@ func (c *Conn) AskRaw(ctx context.Context, args ...string) (status int, message 
 			return e
 		}
 		var e error
-		status, message, e = c.readMessageRaw()
+		status, message, e = readMessage(c)
 		return e
 	})
 	return
