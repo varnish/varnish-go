@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +27,9 @@ type Conn struct {
 }
 
 const workdirBase = "/var/lib/varnish"
+
+// ErrNoSecret is returned when varnishd asks for authentication and no secret was given.
+var ErrNoSecret = errors.New("adm: varnishd asks for authentication and no secret was given")
 
 // withContext runs fn under ctx. It forwards the deadline to the connection and
 // spawns a goroutine that expires the connection immediately if the context is
@@ -99,14 +103,21 @@ func findEndpointData(name string) (addrPorts []netip.AddrPort, secretPath strin
 		}
 	}
 
-	p = filepath.Join(name, "_.vsm_mgt", SArg)
-	buf, err = os.ReadFile(p)
-	if err != nil {
+	// An instance started with -S none has no -S segment, and needs no secret.
+	if SArg != "" {
+		p = filepath.Join(name, "_.vsm_mgt", SArg)
+		buf, err = os.ReadFile(p)
+		if err != nil {
+			return
+		}
+		buf = bytes.Trim(buf, "\x00")
+		secretPath = string(buf)
+	}
+
+	if TArg == "" {
+		err = fmt.Errorf("adm: %s lists no CLI address (-T)", filepath.Join(name, "_.vsm_mgt", "_.index"))
 		return
 	}
-	buf = bytes.Trim(buf, "\x00")
-	secretPath = string(buf)
-
 	p = filepath.Join(name, "_.vsm_mgt", TArg)
 	buf, err = os.ReadFile(p)
 	if err != nil {
@@ -136,33 +147,48 @@ func findEndpointData(name string) (addrPorts []netip.AddrPort, secretPath strin
 	return
 }
 
-func (c *Conn) authenticate(ctx context.Context, secretPath string) (err error) {
-	status, nonce, err := c.ReadMessage(ctx)
-	if status != 107 {
-		err = fmt.Errorf("status should have been 107")
-		c.Close()
-		return
+// authenticate reads the first message of a new connection and answers its challenge, if any.
+// The secret file is read only when varnishd asks for it. The caller closes the connection on
+// error.
+func (c *Conn) authenticate(ctx context.Context, secretPath string) error {
+	status, challenge, err := c.ReadMessage(ctx)
+	if err != nil {
+		return err
 	}
-	if len(nonce) < 32 {
-		err = fmt.Errorf("nonce too short")
-		c.Close()
-		return
+	switch status {
+	case StatusOK:
+		// varnishd -S none: the first message is the banner, and there is nothing to answer.
+		return nil
+	case StatusAuthentication:
+	default:
+		return fmt.Errorf("adm: unexpected status %d when connecting: %s", status, bytes.TrimSpace(challenge))
 	}
-
+	if len(challenge) < 32 {
+		return fmt.Errorf("adm: authentication challenge too short")
+	}
+	if secretPath == "" {
+		return ErrNoSecret
+	}
 	secret, err := os.ReadFile(secretPath)
 	if err != nil {
-		c.Close()
-		return
+		return err
 	}
 	hasher := sha256.New()
-	hasher.Write(nonce[:32])
+	hasher.Write(challenge[:32])
 	hasher.Write([]byte("\n"))
 	hasher.Write(secret)
-	hasher.Write(nonce[:32])
+	hasher.Write(challenge[:32])
 	hasher.Write([]byte("\n"))
 
-	_, err = c.Ask(ctx, "auth", hex.EncodeToString(hasher.Sum(nil)))
-	return
+	// Not through Ask: its error would carry the answer to the challenge.
+	status, message, err := c.exchange(ctx, "auth "+hex.EncodeToString(hasher.Sum(nil))+"\n")
+	if err != nil {
+		return err
+	}
+	if status != StatusOK {
+		return fmt.Errorf("adm: authentication refused with status %d: %s", status, bytes.TrimSpace(message))
+	}
+	return nil
 }
 
 // Connect opens a [Conn] using the name of the target Varnish (varnishd's "-n" argument).
