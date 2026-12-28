@@ -330,29 +330,32 @@ func (c *Conn) ReadMessage(ctx context.Context) (status int, message []byte, err
 
 // Ask sends a request to the admin socket. It joins all the provided strings with spaces and adds a newline
 // before pushing the buffer on the wire. This will error if the status code of the response isn't 200.
+//
+// An argument may not hold a newline, a carriage return or a NUL byte: varnishd ends a command at
+// the first two and ignores what follows the third, so such an argument is refused before
+// anything is sent. Use [Conn.VCLInline] to send VCL source.
 func (c *Conn) Ask(ctx context.Context, args ...string) (message string, err error) {
-	command := strings.Join(args, " ") + "\n"
-	var status int
-	var buf []byte
-	err = c.withContext(ctx, func() error {
-		if _, e := c.Write([]byte(command)); e != nil {
-			return e
-		}
-		var e error
-		status, buf, e = readMessage(c)
-		return e
-	})
+	status, buf, err := c.AskRaw(ctx, args...)
 	message = string(buf)
 	if err == nil && status != 200 {
-		err = fmt.Errorf("command: %sfailed with %d status and message:\n%s", command, status, message)
+		err = fmt.Errorf("command: %s\nfailed with %d status and message:\n%s", strings.Join(args, " "), status, message)
 	}
 	return
 }
 
 // AskRaw is a lower-level version of [Conn.Ask] giving access to the status code and to the message as [[]byte].
+// Its arguments are checked like those of [Conn.Ask].
 func (c *Conn) AskRaw(ctx context.Context, args ...string) (status int, message []byte, err error) {
+	if err = checkArguments(args); err != nil {
+		return 0, nil, err
+	}
+	return c.exchange(ctx, strings.Join(args, " ")+"\n")
+}
+
+// exchange sends one command, which may span lines, and reads the answer.
+func (c *Conn) exchange(ctx context.Context, command string) (status int, message []byte, err error) {
 	err = c.withContext(ctx, func() error {
-		if _, e := c.Write([]byte(strings.Join(args, " ") + "\n")); e != nil {
+		if _, e := io.WriteString(c, command); e != nil {
 			return e
 		}
 		var e error
@@ -360,4 +363,14 @@ func (c *Conn) AskRaw(ctx context.Context, args ...string) (status int, message 
 		return e
 	})
 	return
+}
+
+// checkArguments refuses an argument that holds a newline, a carriage return or a NUL byte.
+func checkArguments(args []string) error {
+	for position, argument := range args {
+		if strings.ContainsAny(argument, "\n\r\x00") {
+			return fmt.Errorf("adm: argument %d holds a newline, a carriage return or a NUL byte", position+1)
+		}
+	}
+	return nil
 }

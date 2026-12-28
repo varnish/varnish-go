@@ -5,6 +5,7 @@
 - **New**: `varnish.VarnishBuilder.Storage()` / `vtest.VarnishTestBuilder.Storage()` — append `-s` storage backend specifications to the varnishd command line, so a test can run on sized malloc or on MSE instead of only varnishd's default. Not calling it emits no `-s`, leaving existing behaviour unchanged
 - **Fix**: `log` — `LogReader.Run` no longer reconnects on VCL loads, only on worker restarts, like varnishlog. This fixes a SIGSEGV with `GroupingRaw` and duplicate records with `SetBacklog(true)`, both hit by `vtest`'s record collector
 - **Fix**: `adm` — the header of every message is checked against the format varnishd writes (a three-digit status, a space, the body length left-aligned in eight characters, a newline) and the body is read as it arrives. A malformed header used to end the program with a panic or an out-of-memory error, also before authentication in `Accept`, and a large announced length was allocated before any of the body arrived ([#41](https://github.com/varnish/varnish-go/issues/41))
+- **Fix**: `adm` — `Ask`, `AskRaw` and every typed method refuse an argument holding a newline, a carriage return or a NUL byte, before anything is sent. varnishd ends a command at the first two, so such an argument used to send a second command, and it ignores what follows a NUL. `VCLInline` still sends its heredoc; callers that built a heredoc through `Ask` themselves must use `VCLInline` ([#42](https://github.com/varnish/varnish-go/issues/42))
 
 ## v0.2.0 — 2026-08-15
 
