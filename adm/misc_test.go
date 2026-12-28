@@ -1,6 +1,7 @@
 package adm_test
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -149,6 +150,32 @@ func TestStopStart(t *testing.T) {
 	}
 	if status != "running" {
 		t.Errorf("after Start: got %q, want \"running\"", status)
+	}
+}
+
+// varnishd cuts an answer longer than cli_limit and answers 201 instead of 200. varnishadm exits
+// 0 on such an answer; Ask must report it.
+func TestTruncatedAnswer(t *testing.T) {
+	t.Parallel()
+	v := vtest.New().VclString(baseVCL).AssertStart(t)
+	defer v.Stop()
+	conn := v.AdmConn()
+	ctx := t.Context()
+
+	if _, err := conn.Ask(ctx, "param.set", "cli_limit", "1k"); err != nil {
+		t.Fatal(err)
+	}
+	status, _, err := conn.AskRaw(ctx, "param.show", "-j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status != 201 {
+		t.Errorf("got status %d, want 201", status)
+	}
+	_, err = conn.Ask(ctx, "param.show", "-j")
+	var statusErr *adm.StatusError
+	if !errors.As(err, &statusErr) || statusErr.Status != adm.StatusTruncated {
+		t.Errorf("got %v, want a *adm.StatusError with status adm.StatusTruncated", err)
 	}
 }
 

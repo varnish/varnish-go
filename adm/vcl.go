@@ -169,8 +169,8 @@ func (c *Conn) VCLInline(ctx context.Context, name, vcl string, state VCLState) 
 	}
 	command := strings.Join(args, " ")
 	status, message, err := c.exchange(ctx, command+"\n")
-	if err == nil && status != 200 {
-		err = fmt.Errorf("command: %s\nfailed with %d status and message:\n%s", command, status, message)
+	if err == nil && status != StatusOK {
+		err = &StatusError{Command: command, Status: status, Message: string(message)}
 	}
 	return err
 }

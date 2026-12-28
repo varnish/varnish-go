@@ -337,8 +337,8 @@ func (c *Conn) ReadMessage(ctx context.Context) (status int, message []byte, err
 func (c *Conn) Ask(ctx context.Context, args ...string) (message string, err error) {
 	status, buf, err := c.AskRaw(ctx, args...)
 	message = string(buf)
-	if err == nil && status != 200 {
-		err = fmt.Errorf("command: %s\nfailed with %d status and message:\n%s", strings.Join(args, " "), status, message)
+	if err == nil && status != StatusOK {
+		err = &StatusError{Command: strings.Join(args, " "), Status: status, Message: message}
 	}
 	return
 }

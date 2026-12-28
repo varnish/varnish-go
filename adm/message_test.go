@@ -9,21 +9,6 @@ import (
 	"time"
 )
 
-// pipeConn returns a Conn whose peer sends data, then closes the connection.
-func pipeConn(t *testing.T, data string) *Conn {
-	t.Helper()
-	client, server := net.Pipe()
-	t.Cleanup(func() {
-		client.Close()
-		server.Close()
-	})
-	go func() {
-		_, _ = server.Write([]byte(data))
-		server.Close()
-	}()
-	return &Conn{Conn: client}
-}
-
 func TestReadMessage(t *testing.T) {
 	tests := []struct {
 		name        string
