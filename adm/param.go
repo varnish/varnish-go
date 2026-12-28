@@ -2,7 +2,6 @@ package adm
 
 import (
 	"context"
-	"fmt"
 )
 
 // ParamInfo describes a single varnishd runtime parameter and its current value.
@@ -63,7 +62,7 @@ func (c *Conn) ParamReset(ctx context.Context, param string) (ParamInfo, error) 
 	if err != nil {
 		return ParamInfo{}, err
 	}
-	if status == 102 {
+	if status == StatusUnimplemented {
 		// Some varnishd editions return 102 "JSON unimplemented" for param.reset -j.
 		// Fall back to plain text and return minimal info.
 		if _, err := c.Ask(ctx, "param.reset", param); err != nil {
@@ -71,8 +70,8 @@ func (c *Conn) ParamReset(ctx context.Context, param string) (ParamInfo, error) 
 		}
 		return ParamInfo{Name: param}, nil
 	}
-	if status != 200 {
-		return ParamInfo{}, fmt.Errorf("command: param.reset -j %s\nfailed with %d status and message:\n%s", param, status, string(msg))
+	if status != StatusOK {
+		return ParamInfo{}, &StatusError{Command: "param.reset -j " + param, Status: status, Message: string(msg)}
 	}
 	return parseJSONSingle[ParamInfo](string(msg))
 }

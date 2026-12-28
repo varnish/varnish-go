@@ -5,7 +5,7 @@
 
 **Important**: this is a work-in-progress. Bugs and feature requests welcome via [issues](https://github.com/varnish/varnish-go/issues) or [pull requests](https://github.com/varnish/varnish-go/pulls).
 
-All packages require [libvarnishapi (varnish-dev or varnish-devel)](https://varnish.org) (open-source or Enterprise) and CGo.
+All packages except `adm` and `vcl` require [libvarnishapi (varnish-dev or varnish-devel)](https://varnish.org) (open-source or Enterprise) and CGo.
 
 ## Packages
 
@@ -38,7 +38,8 @@ go get github.com/varnish/varnish-go/stat
 
 ### [`adm`](https://pkg.go.dev/github.com/varnish/varnish-go/adm) — admin socket client
 
-Send CLI commands to a running Varnish instance, equivalent to `varnishadm`.
+Send CLI commands to a running Varnish instance, equivalent to `varnishadm`. Pure Go, no CGo and
+no libvarnishapi required.
 
 ```shell
 go get github.com/varnish/varnish-go/adm
@@ -55,7 +56,7 @@ go get github.com/varnish/varnish-go/version
 ### [`vcl`](https://pkg.go.dev/github.com/varnish/varnish-go/vcl) — parse and render VCL
 
 Parses Varnish Configuration Language (VCL) source into an AST, and renders it back. Pure Go,
-no CGo and no libvarnishapi required — unlike the other packages above.
+no CGo and no libvarnishapi required, like `adm`.
 
 ```go
 v, err := vcl.NewParser(input).Parse()

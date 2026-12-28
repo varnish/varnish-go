@@ -18,8 +18,9 @@ the code win.
 
 ## Prerequisites
 
-All packages use CGo and link against **libvarnishapi** via `pkg-config`.
-Nothing will compile without the Varnish development headers installed.
+Every package except `adm` and `vcl` uses CGo and links against **libvarnishapi** via `pkg-config`.
+`adm` and `vcl` are pure Go, but the `adm` tests start varnishd through `vtest`, so
+`go build ./...` and `go test ./...` need the Varnish development headers installed.
 
 **Varnish Cache:**
 ```bash
@@ -165,25 +166,41 @@ socket and cancellation interrupts in-progress I/O immediately.
 ### Constructors (all return `*Conn`)
 
 ```go
-// Auto-discover endpoint from workdir (equivalent to varnishadm -n name)
-conn, err := adm.Connect(ctx, name)       // name="" uses "varnishd"; relative names resolved under /var/lib/varnish
+// Builder: set what is known, then Connect, or Accept for a varnishd started with -M
+conn, err := adm.New().
+	SetName(name).                    // varnishd -n; -T and -S are read from its workdir
+	SetAddresses("host:port", ...).   // varnishd -T, tried in order; the workdir is not read
+	SetSecret(content).               // secret content, no file opened; wins over SetSecretFile
+	SetSecretFile(path).              // varnishd -S
+	Connect(ctx)                      // or .Accept(ctx, listener)
 
-// Explicit endpoint and secret file
-conn, err := adm.ConnectRaw(ctx, addrPort, secretPath)
-
-// Accept a connection from varnishd (-m flag)
-conn, err := adm.Accept(ctx, listener, secretPath)
+// Shortcuts for the builder
+conn, err := adm.Connect(ctx, name)                    // New().SetName(name)
+conn, err := adm.ConnectRaw(ctx, addrPort, secretPath) // New().SetAddresses(addrPort.String()).SetSecretFile(secretPath)
+conn, err := adm.Accept(ctx, listener, secretPath)     // New().SetSecretFile(secretPath).Accept
 ```
 
-Authentication uses SHA256 challenge-response (same as `varnishadm`).
+Without a name, `Connect` finds the default instance as `varnishadm` does: `$VARNISH_DEFAULT_N`
+when set and not empty, else `/var/lib/varnish/varnishd`, then `/var/lib/varnish/<hostname>`
+(Varnish Enterprise 6.0). Relative names resolve under `/var/lib/varnish`.
+
+Authentication uses SHA256 challenge-response (same as `varnishadm`). The secret is read only
+when varnishd asks for it, so an instance started with `-S none` needs none; a challenge with no
+secret gives `adm.ErrNoSecret`.
 
 ### Low-level methods
 
 | Method | Returns | Purpose |
 |--------|---------|---------|
-| `Ask(ctx, args...)` | `(string, error)` | Send command; join args with spaces; error if status != 200 |
+| `Ask(ctx, args...)` | `(string, error)` | Send command; join args with spaces; `*StatusError` if status != 200 |
 | `AskRaw(ctx, args...)` | `(int, []byte, error)` | Same but return raw status code and message bytes |
 | `ReadMessage(ctx)` | `(int, []byte, error)` | Read next message (used internally; needed for raw socket setups) |
+
+Every command method refuses an argument holding a newline, a carriage return or a NUL byte
+before sending anything: varnishd would end the command there. Send VCL source with
+`VCLInline`. Typed methods also return `*StatusError` (fields `Command`, `Status`, `Message`);
+compare `Status` with the `adm.Status…` constants from `vcli.h`, e.g. `adm.StatusTruncated`
+(201) for an answer cut at `cli_limit`.
 
 ### VCL methods
 

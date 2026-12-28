@@ -2,7 +2,7 @@ package adm
 
 import (
 	"context"
-	"fmt"
+	"strings"
 )
 
 // Status returns the running state of the child process (e.g. "running", "stopped").
@@ -54,12 +54,12 @@ func (c *Conn) Banner(ctx context.Context) (string, error) {
 
 // Quit closes the admin connection. varnishd responds with status 500 on quit.
 func (c *Conn) Quit(ctx context.Context) error {
-	status, _, err := c.AskRaw(ctx, "quit")
+	status, msg, err := c.AskRaw(ctx, "quit")
 	if err != nil {
 		return err
 	}
-	if status != 500 {
-		return fmt.Errorf("quit: unexpected status %d", status)
+	if status != StatusClose {
+		return &StatusError{Command: "quit", Status: status, Message: string(msg)}
 	}
 	return c.Close()
 }
@@ -71,11 +71,11 @@ func (c *Conn) PanicShow(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if status == 300 {
+	if status == StatusCannot {
 		return "", nil
 	}
-	if status != 200 {
-		return "", fmt.Errorf("panic.show failed with status %d: %s", status, string(msg))
+	if status != StatusOK {
+		return "", &StatusError{Command: "panic.show -j", Status: status, Message: string(msg)}
 	}
 	return parseJSONSingle[string](string(msg))
 }
@@ -91,8 +91,8 @@ func (c *Conn) PanicClear(ctx context.Context, resetCounters bool) error {
 	if err != nil {
 		return err
 	}
-	if status == 300 || status == 200 {
+	if status == StatusCannot || status == StatusOK {
 		return nil
 	}
-	return fmt.Errorf("panic.clear failed with status %d: %s", status, string(msg))
+	return &StatusError{Command: strings.Join(args, " "), Status: status, Message: string(msg)}
 }
