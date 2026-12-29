@@ -2,7 +2,7 @@ package adm
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -156,10 +156,12 @@ func (c *Conn) VCLLoad(ctx context.Context, name, file string, state VCLState) e
 
 // VCLInline compiles and loads VCL source inline under the given name.
 // state controls the initial temperature; VCLStateAuto lets varnishd decide.
-// Uses heredoc syntax to support multi-line VCL content.
+// Uses heredoc syntax to support multi-line VCL content. The marker is random:
+// varnishd ends the heredoc at the first occurrence of the marker followed by
+// a line break, so a marker derived from the source could be planted in it,
+// and the rest of the source would then run as CLI commands.
 func (c *Conn) VCLInline(ctx context.Context, name, vcl string, state VCLState) error {
-	h := sha256.Sum256([]byte(vcl))
-	marker := fmt.Sprintf("HEREDOC_%X", h[:8])
+	marker := "HEREDOC_" + rand.Text()
 	args := []string{"vcl.inline", name + " << " + marker + "\n", vcl, "\n" + marker}
 	if state != VCLStateAuto {
 		args = append(args, state.String())
