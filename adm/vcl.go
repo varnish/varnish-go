@@ -156,16 +156,31 @@ func (c *Conn) VCLLoad(ctx context.Context, name, file string, state VCLState) e
 
 // VCLInline compiles and loads VCL source inline under the given name.
 // state controls the initial temperature; VCLStateAuto lets varnishd decide.
-// Uses heredoc syntax to support multi-line VCL content.
+// Uses heredoc syntax to support multi-line VCL content. varnishd takes no
+// argument after a heredoc, so with any other state than VCLStateAuto the
+// source goes as a quoted argument instead.
 func (c *Conn) VCLInline(ctx context.Context, name, vcl string, state VCLState) error {
+	if state != VCLStateAuto {
+		_, err := c.Ask(ctx, "vcl.inline", name, quoteArgument(vcl), state.String())
+		return err
+	}
 	h := sha256.Sum256([]byte(vcl))
 	marker := fmt.Sprintf("HEREDOC_%X", h[:8])
 	args := []string{"vcl.inline", name + " << " + marker + "\n", vcl, "\n" + marker}
-	if state != VCLStateAuto {
-		args = append(args, state.String())
-	}
 	_, err := c.Ask(ctx, args...)
 	return err
+}
+
+// argumentEscaper escapes what would end a quoted argument of a CLI command:
+// varnishd ends the command line at a newline or a carriage return, and the
+// argument at a double quote. varnishd decodes these escapes back.
+var argumentEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`)
+
+// quoteArgument makes s one double-quoted argument of a CLI command. A NUL
+// byte is left as it is: varnishd reads the command line as a C string, so it
+// then misses the closing quote and refuses the command.
+func quoteArgument(s string) string {
+	return `"` + argumentEscaper.Replace(s) + `"`
 }
 
 // VCLUse switches the active VCL to the named configuration or label.
