@@ -192,7 +192,7 @@ Authentication uses SHA256 challenge-response (same as `varnishadm`).
 | `VCLList(ctx)` | All loaded VCLs and labels as `map[string]VCLEntry` |
 | `VCLDeps(ctx)` | Dependency map: VCL name → list of names it depends on |
 | `VCLLoad(ctx, name, file, state)` | Compile and load VCL file |
-| `VCLInline(ctx, name, vcl, state)` | Compile and load VCL source string (heredoc; marker is SHA256 of content) |
+| `VCLInline(ctx, name, vcl, state)` | Compile and load VCL source string (heredoc; marker is SHA256 of content; a quoted argument when state is not auto) |
 | `VCLUse(ctx, name)` | Switch active VCL |
 | `VCLDiscard(ctx, names...)` | Unload VCLs; stops on first failure |
 | `VCLLabel(ctx, label, config)` | Apply symbolic label to a VCL config |

@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/varnish/varnish-go/adm"
 	"github.com/varnish/varnish-go/vtest"
@@ -368,5 +369,80 @@ func TestVCLSetState(t *testing.T) {
 		t.Error("vcl_state_test not found in VCLList")
 	} else if want := (adm.VCLEntry{Name: "vcl_state_test", Status: "available", State: "cold", Temperature: adm.VCLTempCold}); !reflect.DeepEqual(e, want) {
 		t.Errorf("vcl_state_test: got %+v, want %+v", e, want)
+	}
+}
+
+// inlineSource holds what a CLI command line treats specially: double quotes,
+// backslashes, a tab, carriage returns and line breaks, a line that is itself
+// a CLI command, and bytes above ASCII.
+const inlineSource = "vcl 4.1;\r\n" +
+	"# \"double quotes\", a back\\slash, \\n that is no line break,\ta tab, café\n" +
+	"/*\n" +
+	"\" cold\n" +
+	"vcl.discard vcl1\n" +
+	"*/\n" +
+	"backend default none;\n"
+
+func TestVCLInlineState(t *testing.T) {
+	t.Parallel()
+	for _, state := range []adm.VCLState{adm.VCLStateCold, adm.VCLStateWarm} {
+		t.Run(state.String(), func(t *testing.T) {
+			t.Parallel()
+			v := vtest.New().NoRecordLogs().VclString(baseVCL).AssertStart(t)
+			defer v.Stop()
+			conn := v.AdmConn()
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+
+			name := "inline_" + state.String()
+			if err := conn.VCLInline(ctx, name, inlineSource, state); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := conn.VCLList(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := entries[name].State; got != state.String() {
+				t.Errorf("state of %s: got %q, want %q", name, got, state)
+			}
+			files, err := conn.VCLShow(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var source string
+			for _, file := range files {
+				if file.Path == "<vcl.inline>" {
+					source = file.Content
+				}
+			}
+			if source != inlineSource {
+				t.Errorf("source of %s: got %q, want %q", name, source, inlineSource)
+			}
+		})
+	}
+}
+
+// varnishd reads a command line as a C string, so no escape carries a NUL
+// byte: the command must fail rather than load the source cut at the NUL.
+func TestVCLInlineStateWithNULFails(t *testing.T) {
+	t.Parallel()
+	v := vtest.New().NoRecordLogs().VclString(baseVCL).AssertStart(t)
+	defer v.Stop()
+	conn := v.AdmConn()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	const source = "vcl 4.1;\nbackend default none;\x00 this is not vcl\n"
+	if err := conn.VCLInline(ctx, "with_nul", source, adm.VCLStateCold); err == nil {
+		t.Fatal("VCLInline loaded a source that holds a NUL byte")
+	} else {
+		t.Log(err)
+	}
+	entries, err := conn.VCLList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := entries["with_nul"]; ok {
+		t.Error("with_nul is loaded")
 	}
 }
