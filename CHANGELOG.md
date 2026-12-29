@@ -4,6 +4,7 @@
 
 - **New**: `varnish.VarnishBuilder.Storage()` / `vtest.VarnishTestBuilder.Storage()` — append `-s` storage backend specifications to the varnishd command line, so a test can run on sized malloc or on MSE instead of only varnishd's default. Not calling it emits no `-s`, leaving existing behaviour unchanged
 - **Fix**: `log` — `LogReader.Run` no longer reconnects on VCL loads, only on worker restarts, like varnishlog. This fixes a SIGSEGV with `GroupingRaw` and duplicate records with `SetBacklog(true)`, both hit by `vtest`'s record collector
+- **Fix**: `adm` — `Conn.VCLInline` picks a random heredoc marker for every call. The marker was derived from the VCL source, and varnishd ends a heredoc wherever its marker appears followed by a line break, so a source holding its own marker ended the heredoc early and had the rest of it run as CLI commands
 
 ## v0.2.0 — 2026-08-15
 
