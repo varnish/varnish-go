@@ -59,7 +59,6 @@ func TestBackendList(t *testing.T) {
 	}
 }
 
-
 func TestBackendListProbe(t *testing.T) {
 	t.Parallel()
 	svr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
